@@ -23,6 +23,7 @@
   <main id="app">
     <div id="stage">
       <div id="clock" class="clock" role="timer" aria-label="Current time"></div>
+      <div id="ampmBelow" class="meta" hidden></div>
       <div id="date" class="meta" hidden></div>
       <div id="zoneLabel" class="meta" hidden></div>
       <div id="zones" class="meta" hidden></div>
@@ -110,6 +111,15 @@
           <label><input type="radio" name="hour12" value="true" data-s="hour12" data-type="bool"><span>12-hour</span></label>
         </div>
         <label class="switch" data-dep="hour12"><span>Show AM / PM</span><input type="checkbox" data-s="showAmPm"><i></i></label>
+        <div class="field" data-dep="hour12">
+          <label for="sel-ampm">AM / PM position</label>
+          <select id="sel-ampm" data-s="ampmPos">
+            <option value="side">Top corner, beside the time</option>
+            <option value="after">After the seconds — 10:45:30 PM</option>
+            <option value="before">Before the time — PM 10:45</option>
+            <option value="below">Below the time</option>
+          </select>
+        </div>
         <label class="switch"><span>Leading zero <small>09:05 instead of 9:05</small></span><input type="checkbox" data-s="leadingZero"><i></i></label>
         <label class="switch"><span>Show seconds</span><input type="checkbox" data-s="showSeconds"><i></i></label>
         <div class="seg" data-dep="showSeconds">

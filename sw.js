@@ -1,6 +1,6 @@
 /* Offline support: the app files are network-first (so updates show up right away),
    Google Fonts are cache-first (they never change). */
-const APP_CACHE = 'clock-app-v1';
+const APP_CACHE = 'clock-app-v2';
 const FONT_CACHE = 'clock-fonts-v1';
 const SHELL = [
   './',

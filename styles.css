@@ -137,6 +137,27 @@ body.idle, body.idle * { cursor: none !important; }
 .side .secs:only-child,
 .side .ampm[hidden] + .secs { margin-top: auto; }
 
+/* AM/PM before or after the whole time */
+.ap {
+  display: flex;
+  align-items: flex-end;
+  font-size: 0.186em;
+  font-weight: var(--meta-weight);
+  letter-spacing: 0.06em;
+  opacity: 0.8;
+  padding-bottom: 0.72em;
+}
+.ap-before { margin-right: 0.6em; }
+.ap-after { margin-left: 0.6em; }
+.flip .ap { align-self: center; padding-bottom: 0; font-size: 0.14em; }
+.flip .ap-before { margin-right: 0.3em; }
+.flip .ap-after { margin-left: 0.3em; }
+#ampmBelow {
+  font-size: 0.16em;
+  letter-spacing: 0.12em;
+  margin-top: 0.3em;
+}
+
 /* stacked */
 .stacked { display: flex; flex-direction: column; align-items: center; line-height: 0.86; }
 .stacked .sub {
@@ -758,3 +779,6 @@ dialog p { color: var(--ui-dim); margin: 10px 0 0; font-size: 13.5px; }
   #stage { transition: none; }
   .fcard.flipping .flap { display: none; }
 }
+
+/* Always show AM / PM in capitals (some locales give "am"). */
+.ampm, .ap, #ampmBelow, .flabel, .a-ampm, .zone .zt { text-transform: uppercase; }

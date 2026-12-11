@@ -70,6 +70,7 @@
     'th-TH', 'vi-VN', 'id-ID', 'ms-MY', 'fil-PH'];
 
   const DATE_FORMATS = {
+    none: { label: 'None', opts: null, hide: true },
     full: { label: 'Full', opts: { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' } },
     weekdayDay: { label: 'Day and date', opts: { weekday: 'long', day: 'numeric', month: 'long' } },
     long: { label: 'Long', opts: { day: 'numeric', month: 'long', year: 'numeric' } },
@@ -80,6 +81,7 @@
   };
 
   const TYPES = ['digital', 'flip', 'analog', 'stacked', 'led'];
+  const AMPM_POSITIONS = ['side', 'after', 'before', 'below'];
   const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
   const CITY_ALIAS = { Calcutta: 'Kolkata', Saigon: 'Ho Chi Minh City', Ho_Chi_Minh: 'Ho Chi Minh City', Katmandu: 'Kathmandu', Rangoon: 'Yangon', Kiev: 'Kyiv' };
 
@@ -96,7 +98,7 @@
   const DEFAULTS = Object.freeze({
     type: 'digital', font: 'inter', weight: 200, tracking: 0,
     fg: '#ffffff', bg: '#000000', accent: '#ff9f0a', card: '#161616', glow: 0, accentSeconds: false,
-    hour12: detectHour12(), showAmPm: true, leadingZero: true, showSeconds: true, secondsSize: 'small',
+    hour12: detectHour12(), showAmPm: true, ampmPos: 'side', leadingZero: true, showSeconds: true, secondsSize: 'small',
     blink: false, separator: ':',
     analogNumbers: 'quarters', analogTicks: true, smoothSeconds: true,
     showDate: true, dateFormat: 'full', dateUpper: false, dateSize: 14,
@@ -119,6 +121,7 @@
     if (!FONTS.some(f => f.id === out.font)) out.font = DEFAULTS.font;
     if (!TYPES.includes(out.type)) out.type = DEFAULTS.type;
     if (!DATE_FORMATS[out.dateFormat]) out.dateFormat = DEFAULTS.dateFormat;
+    if (!AMPM_POSITIONS.includes(out.ampmPos)) out.ampmPos = DEFAULTS.ampmPos;
     return out;
   }
 
@@ -144,7 +147,7 @@
   };
 
   const els = {
-    app: $('#app'), stage: $('#stage'), clock: $('#clock'), date: $('#date'),
+    app: $('#app'), stage: $('#stage'), clock: $('#clock'), ampmBelow: $('#ampmBelow'), date: $('#date'),
     zoneLabel: $('#zoneLabel'), zones: $('#zones'), dimmer: $('#dimmer'), panel: $('#panel'),
     hud: $('#hud'), toast: $('#toast'), video: $('#wakeVideo'),
   };
@@ -254,17 +257,30 @@
 
   /* ---------------------------------------------------------------- renderers */
 
+  /* AM/PM placed before or after the whole time (the 'side' and 'below' spots are handled elsewhere). */
+  function setAmPmSlots(before, after, ampm) {
+    const b = s.ampmPos === 'before' ? ampm : '';
+    const a = s.ampmPos === 'after' ? ampm : '';
+    if (before.textContent !== b) before.textContent = b;
+    if (after.textContent !== a) after.textContent = a;
+    before.hidden = !b;
+    after.hidden = !a;
+  }
+
   const Digital = {
     mount(el) {
-      el.innerHTML = '<div class="digital"><div class="main"></div><div class="side"></div></div>';
+      el.innerHTML = '<div class="digital"><div class="ap ap-before"></div><div class="main"></div><div class="side"></div><div class="ap ap-after"></div></div>';
       this.main = $('.main', el);
       this.side = $('.side', el);
+      this.before = $('.ap-before', el);
+      this.after = $('.ap-after', el);
       this.lastMain = this.lastSide = null;
     },
     update(t) {
       const sep = sepHTML();
       let main = `${digitsHTML(t.hh)}${sep}${digitsHTML(t.mm)}`;
-      let side = t.ampm ? `<span class="ampm">${esc(t.ampm)}</span>` : '';
+      let side = t.ampm && s.ampmPos === 'side' ? `<span class="ampm">${esc(t.ampm)}</span>` : '';
+      setAmPmSlots(this.before, this.after, t.ampm);
       if (s.showSeconds) {
         const secs = `<span class="secs">${digitsHTML(t.ss)}</span>`;
         if (s.secondsSize === 'same') main += sep + secs;
@@ -284,8 +300,9 @@
       this.last = '';
     },
     update(t) {
-      const sub = (t.ampm ? `<span class="ampm">${esc(t.ampm)}</span>` : '') +
-        (s.showSeconds ? `<span class="secs">${digitsHTML(t.ss)}</span>` : '');
+      const ap = t.ampm ? `<span class="ampm">${esc(t.ampm)}</span>` : '';
+      const secs = s.showSeconds ? `<span class="secs">${digitsHTML(t.ss)}</span>` : '';
+      const sub = s.ampmPos === 'after' ? secs + ap : ap + secs;
       const key = t.hh + t.mm + sub;
       if (key === this.last) return;
       this.last = key;
@@ -304,7 +321,9 @@
           <div class="flap ftop"><span></span></div><div class="flap fbottom"><span></span></div>
           ${u === 'h' ? '<b class="flabel"></b>' : ''}
         </div>`;
-      el.innerHTML = `<div class="flip">${card('h')}${card('m')}${s.showSeconds ? card('s', s.secondsSize === 'small') : ''}</div>`;
+      el.innerHTML = `<div class="flip"><div class="ap ap-before"></div>${card('h')}${card('m')}${s.showSeconds ? card('s', s.secondsSize === 'small') : ''}<div class="ap ap-after"></div></div>`;
+      this.before = $('.ap-before', el);
+      this.after = $('.ap-after', el);
       this.cards = {};
       for (const c of $$('.fcard', el)) {
         this.cards[c.dataset.u] = { el: c, spans: $$(':scope > div > span', c), value: null, timer: 0 };
@@ -340,7 +359,8 @@
       this.set(this.cards.h, t.hh);
       this.set(this.cards.m, t.mm);
       this.set(this.cards.s, t.ss);
-      if (this.label) this.label.textContent = t.ampm;
+      if (this.label) this.label.textContent = s.ampmPos === 'side' ? t.ampm : '';
+      setAmPmSlots(this.before, this.after, t.ampm);
     },
   };
 
@@ -426,7 +446,9 @@
         if (s.secondsSize === 'same') main += colon + secs;
         else side += secs;
       }
-      el.innerHTML = `<div class="led"><div class="main">${main}</div><div class="side">${side}</div></div>`;
+      el.innerHTML = `<div class="led"><div class="ap ap-before"></div><div class="main">${main}</div><div class="side">${side}</div><div class="ap ap-after"></div></div>`;
+      this.before = $('.ap-before', el);
+      this.after = $('.ap-after', el);
       this.hh = $$('.hh .seg-digit', el);
       this.mm = $$('.mm .seg-digit', el);
       this.ss = $$('.secs .seg-digit', el);
@@ -438,9 +460,11 @@
       this.hh.forEach((svg, i) => setSegDigit(svg, hh[i]));
       this.mm.forEach((svg, i) => setSegDigit(svg, t.mm[i]));
       this.ss.forEach((svg, i) => setSegDigit(svg, t.ss[i]));
-      this.ampm.textContent = t.ampm;
-      this.ampm.hidden = !t.ampm;
-      this.side.hidden = !t.ampm && !(s.showSeconds && s.secondsSize !== 'same');
+      const sideAp = s.ampmPos === 'side' ? t.ampm : '';
+      this.ampm.textContent = sideAp;
+      this.ampm.hidden = !sideAp;
+      this.side.hidden = !sideAp && !(s.showSeconds && s.secondsSize !== 'same');
+      setAmPmSlots(this.before, this.after, t.ampm);
     },
   };
 
@@ -469,7 +493,10 @@
     const now = new Date();
     const t = computeTime(now);
     st.base = { H: t.H, M: t.M, S: t.S, epoch: now.getTime() - now.getMilliseconds() };
-    st.renderer.update(t);
+    const below = s.ampmPos === 'below' ? t.ampm : '';
+    st.renderer.update(below ? { ...t, ampm: '' } : t);
+    if (els.ampmBelow.textContent !== below) els.ampmBelow.textContent = below;
+    els.ampmBelow.hidden = !below;
     els.clock.classList.toggle('blink-off', s.blink && t.S % 2 === 1);
     const metaChanged = updateMeta(now, t, force);
     const layoutKey = `${t.hh.length}|${t.ampm}`;
@@ -487,7 +514,7 @@
     st.metaKey = key;
 
     let dateText = '';
-    if (s.showDate) dateText = st.dateFmt ? st.dateFmt.format(now) : ymdOf(st.ymdFmt, now);
+    if (s.showDate && s.dateFormat !== 'none') dateText = st.dateFmt ? st.dateFmt.format(now) : ymdOf(st.ymdFmt, now);
 
     let zoneLabel = '';
     if (s.showZone) {
@@ -805,6 +832,7 @@
     const sel = $('#sel-date');
     const now = new Date();
     sel.innerHTML = Object.entries(DATE_FORMATS).map(([id, f]) => {
+      if (f.hide) return `<option value="${id}">None — no date</option>`;
       let sample;
       try {
         sample = f.opts ? makeFmt(localeOption(), { ...f.opts, timeZone: tzOption() }).format(now) : ymdOf(st.ymdFmt, now);
