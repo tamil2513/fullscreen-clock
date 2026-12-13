@@ -27,6 +27,7 @@ A full-screen clock web page for an iPad, phone, laptop or TV. It is plain HTML,
 | Full screen | Double-tap | `F` |
 | Settings | ⚙ button | `S` |
 | Brightness | Swipe up / down | `↑` `↓` |
+| Clock size | Pinch | `+` `−`, or Ctrl + scroll / trackpad pinch |
 | Next clock style | — | `T` |
 
 ## Use it on an iPad

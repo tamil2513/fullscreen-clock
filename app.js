@@ -12,7 +12,7 @@
   const esc = v => String(v).replace(/[&<>"']/g, c => ESC[c]);
 
   const STORE_KEY = 'fullscreen-clock:settings:v1';
-  const SCHEMA = 2; // bump when a default changes and old saved settings need a nudge
+  const SCHEMA = 3; // bump when a default changes and old saved settings need a nudge
   const SEEN_KEY = 'fullscreen-clock:seen';
   const root = document.documentElement;
 
@@ -104,7 +104,7 @@
     analogNumbers: 'quarters', analogTicks: true, smoothSeconds: true,
     showDate: true, dateFormat: 'full', dateUpper: false, dateSize: 14,
     locale: 'auto', timeZone: 'local', showZone: false, zones: [],
-    size: 88, centerMain: true, brightness: 100, keepAwake: true, pixelShift: true,
+    size: 100, centerMain: true, brightness: 100, keepAwake: true, pixelShift: true,
     nightMode: false, nightStart: '22:00', nightEnd: '07:00', nightBrightness: 20, nightTint: false, nightColor: '#ff3b30',
   });
 
@@ -125,6 +125,8 @@
     if (!AMPM_POSITIONS.includes(out.ampmPos)) out.ampmPos = DEFAULTS.ampmPos;
     // Settings saved before schema 2 used the old corner default: move AM/PM after the seconds.
     if (!saved.schema && out.ampmPos === 'side') out.ampmPos = 'after';
+    // Schema 3 made the clock fill more of the screen: lift the old 88% default to 100%.
+    if ((saved.schema || 0) < 3 && out.size === 88) out.size = 100;
     return out;
   }
 
@@ -566,7 +568,7 @@
     stage.style.fontSize = '100px';
     const r = stage.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    const k = (clamp(s.size, 20, 100) / 100) * 0.96;
+    const k = (clamp(s.size, 20, 100) / 100) * 0.98; // keep a hair of margin for pixel shift
     const scale = Math.min((els.app.clientWidth * k) / r.width, (els.app.clientHeight * k) / r.height);
     stage.style.fontSize = `${(100 * scale).toFixed(2)}px`;
   }
@@ -644,13 +646,28 @@
     syncOutputs();
     const input = $(`[data-s="${st.night ? 'nightBrightness' : 'brightness'}"]`);
     if (input) input.value = v;
-    if (showHud) {
-      $('.hud-bar i', els.hud).style.width = `${v}%`;
-      $('.hud-value', els.hud).textContent = `${v}%${st.night ? ' night' : ''}`;
-      els.hud.classList.add('show');
-      clearTimeout(st.hudTimer);
-      st.hudTimer = setTimeout(() => els.hud.classList.remove('show'), 1100);
+    if (showHud) hud('light', v, `${v}%${st.night ? ' night' : ''}`);
+  }
+
+  /* Small pill at the top: shows brightness or size while you change it. */
+  function hud(kind, percent, text) {
+    els.hud.classList.toggle('size', kind === 'size');
+    $('.hud-bar i', els.hud).style.width = `${clamp(percent, 0, 100)}%`;
+    $('.hud-value', els.hud).textContent = text;
+    els.hud.classList.add('show');
+    clearTimeout(st.hudTimer);
+    st.hudTimer = setTimeout(() => els.hud.classList.remove('show'), 1100);
+  }
+
+  function setSize(v) {
+    v = Math.round(clamp(v, 30, 100));
+    if (v !== s.size) {
+      s.size = v;
+      fit();
+      syncOutputs();
+      for (const input of $$('[data-s="size"]')) input.value = v;
     }
+    hud('size', (v - 30) / 0.7, `Size ${v}%`);
   }
 
   function schedulePixelShift() {
@@ -659,8 +676,12 @@
     if (!s.pixelShift) return reset();
     const move = () => {
       const m = Math.min(window.innerWidth, window.innerHeight) * 0.014;
-      root.style.setProperty('--sx', `${((Math.random() * 2 - 1) * m).toFixed(1)}px`);
-      root.style.setProperty('--sy', `${((Math.random() * 2 - 1) * m).toFixed(1)}px`);
+      const r = els.stage.getBoundingClientRect();
+      const freeX = Math.max(0, (els.app.clientWidth - r.width) / 2);
+      const freeY = Math.max(0, (els.app.clientHeight - r.height) / 2);
+      const mx = Math.min(m, freeX), my = Math.min(m, freeY);
+      root.style.setProperty('--sx', `${((Math.random() * 2 - 1) * mx).toFixed(1)}px`);
+      root.style.setProperty('--sy', `${((Math.random() * 2 - 1) * my).toFixed(1)}px`);
     };
     st.shiftTimer = setInterval(move, 60_000);
   }
@@ -1082,11 +1103,26 @@
     if (tab) selectTab(tab.dataset.tab);
   }
 
-  /* Tap = show buttons, double-tap = full screen, vertical drag = brightness. */
+  /* Tap = show buttons, double-tap = full screen, vertical drag = brightness,
+     two-finger pinch = clock size. */
   let pointer = null;
   let lastTap = 0;
+  const touches = new Map();
+  let pinch = null;
+
+  function touchDistance() {
+    const [a, b] = [...touches.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
 
   function onPointerDown(e) {
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2 && !panelOpen()) {
+      pointer = null; // a second finger turns the gesture into a pinch
+      lastTap = 0;
+      pinch = { dist: touchDistance(), size: s.size };
+      return;
+    }
     if (!e.isPrimary) return;
     if (s.keepAwake && !wake.active()) wake.enable();
     if (panelOpen()) { closePanel(); pointer = null; return; }
@@ -1094,6 +1130,11 @@
   }
 
   function onPointerMove(e) {
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch) {
+      if (touches.size >= 2 && pinch.dist > 0) setSize(pinch.size * (touchDistance() / pinch.dist));
+      return;
+    }
     if (e.pointerType === 'mouse' && !pointer) { showChrome(); return; }
     if (!pointer) return;
     const dy = e.clientY - pointer.y;
@@ -1101,7 +1142,14 @@
     if (pointer.moved) setBrightness(pointer.start - (dy / window.innerHeight) * 160);
   }
 
+  function endTouch(e) {
+    touches.delete(e.pointerId);
+    if (pinch && touches.size < 2) { pinch = null; pointer = null; save(); return true; }
+    return false;
+  }
+
   function onPointerUp(e) {
+    if (endTouch(e)) return;
     if (!pointer || !e.isPrimary) return;
     const p = pointer;
     pointer = null;
@@ -1128,6 +1176,8 @@
       case 'Escape': if (panelOpen()) closePanel(); break;
       case 'ArrowUp': e.preventDefault(); setBrightness(activeBrightness() + 5); save(); break;
       case 'ArrowDown': e.preventDefault(); setBrightness(activeBrightness() - 5); save(); break;
+      case '+': case '=': setSize(s.size + 4); save(); break;
+      case '-': case '_': setSize(s.size - 4); save(); break;
       case 't': case 'T': {
         s.type = TYPES[(TYPES.indexOf(s.type) + 1) % TYPES.length];
         save();
@@ -1152,6 +1202,7 @@
   /* ---------------------------------------------------------------- start */
 
   function init() {
+    save(); // store any setting upgrades from loadSettings straight away
     buildLedArt();
     st.night = isNight();
     applyStyles();
@@ -1170,7 +1221,16 @@
     els.app.addEventListener('pointerdown', onPointerDown);
     els.app.addEventListener('pointermove', onPointerMove);
     els.app.addEventListener('pointerup', onPointerUp);
-    els.app.addEventListener('pointercancel', () => { pointer = null; });
+    els.app.addEventListener('pointercancel', e => { endTouch(e); pointer = null; });
+    // Trackpad pinch / Ctrl + scroll on a computer resizes the clock.
+    els.app.addEventListener('wheel', e => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      setSize(s.size * Math.exp(-e.deltaY * 0.01));
+      save();
+    }, { passive: false });
+    // Stop Safari's own page zoom from fighting the pinch.
+    document.addEventListener('gesturestart', e => e.preventDefault());
     els.app.addEventListener('contextmenu', e => e.preventDefault());
     $('#toolbar').addEventListener('pointerdown', () => { if (s.keepAwake && !wake.active()) wake.enable(); });
     document.addEventListener('keydown', onKey);
