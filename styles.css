@@ -137,6 +137,13 @@ body.idle, body.idle * { cursor: none !important; }
 .side .secs:only-child,
 .side .ampm[hidden] + .secs { margin-top: auto; }
 
+/* Left and right of the hours and minutes. With .balanced both sides get the same
+   width, so HH:MM sits exactly in the middle of the screen. */
+.lft, .rgt { display: flex; align-items: stretch; }
+.lft { justify-content: flex-end; }
+.flip .lft, .flip .mid, .flip .rgt { display: flex; align-items: center; gap: 0.07em; }
+.balanced .digital, .balanced .led, .balanced .flip { display: grid; grid-template-columns: 1fr auto 1fr; }
+
 /* AM/PM before or after the whole time */
 .ap {
   display: flex;

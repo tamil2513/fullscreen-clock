@@ -12,6 +12,7 @@
   const esc = v => String(v).replace(/[&<>"']/g, c => ESC[c]);
 
   const STORE_KEY = 'fullscreen-clock:settings:v1';
+  const SCHEMA = 2; // bump when a default changes and old saved settings need a nudge
   const SEEN_KEY = 'fullscreen-clock:seen';
   const root = document.documentElement;
 
@@ -98,12 +99,12 @@
   const DEFAULTS = Object.freeze({
     type: 'digital', font: 'inter', weight: 200, tracking: 0,
     fg: '#ffffff', bg: '#000000', accent: '#ff9f0a', card: '#161616', glow: 0, accentSeconds: false,
-    hour12: detectHour12(), showAmPm: true, ampmPos: 'side', leadingZero: true, showSeconds: true, secondsSize: 'small',
+    hour12: detectHour12(), showAmPm: true, ampmPos: 'after', leadingZero: true, showSeconds: true, secondsSize: 'small',
     blink: false, separator: ':',
     analogNumbers: 'quarters', analogTicks: true, smoothSeconds: true,
     showDate: true, dateFormat: 'full', dateUpper: false, dateSize: 14,
     locale: 'auto', timeZone: 'local', showZone: false, zones: [],
-    size: 88, brightness: 100, keepAwake: true, pixelShift: true,
+    size: 88, centerMain: true, brightness: 100, keepAwake: true, pixelShift: true,
     nightMode: false, nightStart: '22:00', nightEnd: '07:00', nightBrightness: 20, nightTint: false, nightColor: '#ff3b30',
   });
 
@@ -122,16 +123,15 @@
     if (!TYPES.includes(out.type)) out.type = DEFAULTS.type;
     if (!DATE_FORMATS[out.dateFormat]) out.dateFormat = DEFAULTS.dateFormat;
     if (!AMPM_POSITIONS.includes(out.ampmPos)) out.ampmPos = DEFAULTS.ampmPos;
+    // Settings saved before schema 2 used the old corner default: move AM/PM after the seconds.
+    if (!saved.schema && out.ampmPos === 'side') out.ampmPos = 'after';
     return out;
   }
 
   let s = loadSettings();
-  let saveTimer = 0;
+  /* Saved straight away on every change, so nothing is lost if the app is closed at once. */
   function save() {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch { /* private mode */ }
-    }, 200);
+    try { localStorage.setItem(STORE_KEY, JSON.stringify({ ...s, schema: SCHEMA })); } catch { /* storage blocked */ }
   }
 
   /* ---------------------------------------------------------------- state */
@@ -269,7 +269,7 @@
 
   const Digital = {
     mount(el) {
-      el.innerHTML = '<div class="digital"><div class="ap ap-before"></div><div class="main"></div><div class="side"></div><div class="ap ap-after"></div></div>';
+      el.innerHTML = '<div class="digital"><div class="lft"><div class="ap ap-before"></div></div><div class="main"></div><div class="rgt"><div class="side"></div><div class="ap ap-after"></div></div></div>';
       this.main = $('.main', el);
       this.side = $('.side', el);
       this.before = $('.ap-before', el);
@@ -321,7 +321,7 @@
           <div class="flap ftop"><span></span></div><div class="flap fbottom"><span></span></div>
           ${u === 'h' ? '<b class="flabel"></b>' : ''}
         </div>`;
-      el.innerHTML = `<div class="flip"><div class="ap ap-before"></div>${card('h')}${card('m')}${s.showSeconds ? card('s', s.secondsSize === 'small') : ''}<div class="ap ap-after"></div></div>`;
+      el.innerHTML = `<div class="flip"><div class="lft"><div class="ap ap-before"></div></div><div class="mid">${card('h')}${card('m')}</div><div class="rgt">${s.showSeconds ? card('s', s.secondsSize === 'small') : ''}<div class="ap ap-after"></div></div></div>`;
       this.before = $('.ap-before', el);
       this.after = $('.ap-after', el);
       this.cards = {};
@@ -446,7 +446,7 @@
         if (s.secondsSize === 'same') main += colon + secs;
         else side += secs;
       }
-      el.innerHTML = `<div class="led"><div class="ap ap-before"></div><div class="main">${main}</div><div class="side">${side}</div><div class="ap ap-after"></div></div>`;
+      el.innerHTML = `<div class="led"><div class="lft"><div class="ap ap-before"></div></div><div class="main">${main}</div><div class="rgt"><div class="side">${side}</div><div class="ap ap-after"></div></div></div>`;
       this.before = $('.ap-before', el);
       this.after = $('.ap-after', el);
       this.hh = $$('.hh .seg-digit', el);
@@ -475,7 +475,7 @@
   function mountClock() {
     cancelAnimationFrame(st.raf);
     st.renderer = RENDERERS[s.type] || Digital;
-    els.clock.className = `clock type-${s.type}`;
+    els.clock.className = `clock type-${s.type}${s.centerMain ? ' balanced' : ''}`;
     st.renderer.mount(els.clock);
     st.layoutKey = '';
     st.metaKey = '';
@@ -1140,7 +1140,7 @@
   }
 
   function onVisibility() {
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible') { save(); return; }
     tick(true);
     if (s.keepAwake) wake.enable();
     if (s.type === 'analog' && s.smoothSeconds) {
@@ -1175,6 +1175,8 @@
     $('#toolbar').addEventListener('pointerdown', () => { if (s.keepAwake && !wake.active()) wake.enable(); });
     document.addEventListener('keydown', onKey);
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', save);
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { /* optional */ });
     document.addEventListener('fullscreenchange', onFullscreenChange);
     document.addEventListener('webkitfullscreenchange', onFullscreenChange);
     window.addEventListener('resize', onResize);

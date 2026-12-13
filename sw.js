@@ -1,6 +1,6 @@
 /* Offline support: the app files are network-first (so updates show up right away),
    Google Fonts are cache-first (they never change). */
-const APP_CACHE = 'clock-app-v2';
+const APP_CACHE = 'clock-app-v3';
 const FONT_CACHE = 'clock-fonts-v1';
 const SHELL = [
   './',
@@ -46,7 +46,7 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' }) // check with the server each time so updates show at once
       .then(res => {
         if (res.ok && res.status === 200) {
           const copy = res.clone();
