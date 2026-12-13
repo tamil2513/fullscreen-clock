@@ -72,6 +72,11 @@ body.idle, body.idle * { cursor: none !important; }
 }
 
 #stage {
+  /* Centred by position, not by the grid, so it stays exactly centred even when wider than the screen. */
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max-content; /* otherwise an absolute box is squeezed to half the screen */
   display: inline-flex;
   flex-direction: column;
   align-items: center;
@@ -83,8 +88,8 @@ body.idle, body.idle * { cursor: none !important; }
   white-space: nowrap;
   color: var(--fg);
   font-variant-numeric: tabular-nums lining-nums;
-  transform: translate(var(--sx), var(--sy));
-  transition: transform 4s ease, color 0.6s ease, opacity 0.4s ease;
+  transform: translate(-50%, -50%) translate(var(--sx), var(--sy));
+  transition: transform 0.15s ease-out, color 0.6s ease, opacity 0.4s ease;
 }
 .has-glow #stage {
   text-shadow:
@@ -344,8 +349,9 @@ body.idle, body.idle * { cursor: none !important; }
 .hud-bar { width: 120px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
 .hud-bar i { display: block; height: 100%; width: 50%; background: #fff; border-radius: 2px; }
 .hud-value { min-width: 3ch; font-variant-numeric: tabular-nums; }
-#hud .hud-size, #hud.size .hud-sun { display: none; }
-#hud.size .hud-size { display: block; }
+#hud .hud-size, #hud .hud-move, #hud.size .hud-sun, #hud.move .hud-sun, #hud.move .hud-bar { display: none; }
+#hud.size .hud-size, #hud.move .hud-move { display: block; }
+body.drifting #stage { transition: transform 4s ease, color 0.6s ease, opacity 0.4s ease; }
 
 /* ------------------------------------------------------------------ toolbar */
 

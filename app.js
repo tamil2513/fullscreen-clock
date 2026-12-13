@@ -104,7 +104,7 @@
     analogNumbers: 'quarters', analogTicks: true, smoothSeconds: true,
     showDate: true, dateFormat: 'full', dateUpper: false, dateSize: 14,
     locale: 'auto', timeZone: 'local', showZone: false, zones: [],
-    size: 100, centerMain: true, brightness: 100, keepAwake: true, pixelShift: true,
+    size: 100, posX: 0, posY: 0, centerMain: true, brightness: 100, keepAwake: true, pixelShift: true,
     nightMode: false, nightStart: '22:00', nightEnd: '07:00', nightBrightness: 20, nightTint: false, nightColor: '#ff3b30',
   });
 
@@ -145,7 +145,8 @@
     base: { H: 0, M: 0, S: 0, epoch: 0 },
     metaKey: '', metaHTML: '', layoutKey: '',
     night: false,
-    tickTimer: 0, shiftTimer: 0, idleTimer: 0, hudTimer: 0, toastTimer: 0, raf: 0,
+    layout: null, posRange: null, maxSize: 100, shift: { x: 0, y: 0 },
+    tickTimer: 0, shiftTimer: 0, driftTimer: 0, idleTimer: 0, hudTimer: 0, toastTimer: 0, raf: 0,
   };
 
   const els = {
@@ -563,14 +564,84 @@
     if (max > 0) root.style.setProperty('--dw', `${(max / 100).toFixed(4)}em`);
   }
 
+  /* The parts of the clock you can actually see. In the exact-centre layout the stage also holds
+     an empty balancing space; that space may go off screen, the visible parts may not. */
+  const VISIBLE_PARTS = '#clock .main, #clock .mid, #clock .side, #clock .ap, #clock .fcard, #clock .stacked, #clock .analog, #ampmBelow, #date, #zoneLabel, #zones';
+
+  function visibleRect() {
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const el of $$(VISIBLE_PARTS)) {
+      const q = el.getBoundingClientRect();
+      if (!q.width || !q.height) continue;
+      l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom);
+    }
+    return l === Infinity ? null : { left: l, top: t, right: r, bottom: b, width: r - l, height: b - t };
+  }
+
+  /* Size: 100% = the whole clock fits centred. Above 100% is allowed until the visible parts
+     fill the screen; the clock then slides sideways so nothing is cut off. */
   function fit() {
     const stage = els.stage;
     stage.style.fontSize = '100px';
-    const r = stage.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    const k = (clamp(s.size, 20, 100) / 100) * 0.98; // keep a hair of margin for pixel shift
-    const scale = Math.min((els.app.clientWidth * k) / r.width, (els.app.clientHeight * k) / r.height);
+    const S = stage.getBoundingClientRect();
+    if (!S.width || !S.height) return;
+    const C = visibleRect() || S;
+    const W = els.app.clientWidth, H = els.app.clientHeight;
+    const base = Math.min((W * 0.98) / S.width, (H * 0.98) / S.height);
+    const cap = Math.min((W * 0.98) / C.width, (H * 0.98) / C.height);
+    st.maxSize = Math.max(100, Math.floor((cap / base) * 100));
+    const scale = Math.min((base * clamp(s.size, 20, 400)) / 100, cap);
     stage.style.fontSize = `${(100 * scale).toFixed(2)}px`;
+    st.layout = { f: scale, sw: S.width, sh: S.height, cl: C.left - S.left, cr: C.right - S.left, ct: C.top - S.top, cb: C.bottom - S.top };
+    for (const input of $$('[data-s="size"]')) { input.max = st.maxSize; input.value = Math.min(s.size, st.maxSize); }
+    applyPosition();
+  }
+
+  /* Moves the clock by the user's position (posX / posY, % of the screen) plus the small
+     burn-in drift, but never so far that a visible part leaves the screen. */
+  function applyPosition() {
+    const L = st.layout;
+    if (!L) return;
+    const W = els.app.clientWidth, H = els.app.clientHeight;
+    const left0 = (W - L.sw * L.f) / 2, top0 = (H - L.sh * L.f) / 2;
+    const m = Math.min(W, H) * 0.01;
+    let minX = m - (left0 + L.cl * L.f), maxX = W - m - (left0 + L.cr * L.f);
+    let minY = m - (top0 + L.ct * L.f), maxY = H - m - (top0 + L.cb * L.f);
+    if (minX > maxX) minX = maxX = (minX + maxX) / 2;
+    if (minY > maxY) minY = maxY = (minY + maxY) / 2;
+    st.posRange = { minX, maxX, minY, maxY, W, H };
+    const ox = clamp((s.posX / 100) * W, minX, maxX);
+    const oy = clamp((s.posY / 100) * H, minY, maxY);
+    root.style.setProperty('--sx', `${clamp(ox + st.shift.x, minX, maxX).toFixed(1)}px`);
+    root.style.setProperty('--sy', `${clamp(oy + st.shift.y, minY, maxY).toFixed(1)}px`);
+    for (const [key, lo, hi, dim] of [['posX', minX, maxX, W], ['posY', minY, maxY, H]]) {
+      const input = $(`[data-s="${key}"]`);
+      if (!input) continue;
+      input.min = Math.min(0, Math.floor((lo / dim) * 100));
+      input.max = Math.max(0, Math.ceil((hi / dim) * 100));
+      input.value = s[key];
+    }
+  }
+
+  const posText = (v, neg, pos) => (Math.abs(v) < 0.5 ? 'Centre' : `${v < 0 ? neg : pos} ${Math.round(Math.abs(v))}%`);
+
+  function setPos(axis, v) {
+    const R = st.posRange;
+    if (!R) return;
+    const dim = axis === 'x' ? R.W : R.H;
+    const lo = ((axis === 'x' ? R.minX : R.minY) / dim) * 100;
+    const hi = ((axis === 'x' ? R.maxX : R.maxY) / dim) * 100;
+    const key = axis === 'x' ? 'posX' : 'posY';
+    s[key] = Math.round(clamp(v, lo, hi) * 10) / 10; // only positions the clock can really reach
+    stopDrift();
+    applyPosition();
+    syncOutputs();
+    hud('move', 50 + s[key], axis === 'x' ? posText(s.posX, '← Left', 'Right →') : posText(s.posY, '↑ Up', 'Down ↓'));
+  }
+
+  function stopDrift() {
+    clearTimeout(st.driftTimer);
+    document.body.classList.remove('drifting');
   }
 
   async function loadFont() {
@@ -652,6 +723,7 @@
   /* Small pill at the top: shows brightness or size while you change it. */
   function hud(kind, percent, text) {
     els.hud.classList.toggle('size', kind === 'size');
+    els.hud.classList.toggle('move', kind === 'move');
     $('.hud-bar i', els.hud).style.width = `${clamp(percent, 0, 100)}%`;
     $('.hud-value', els.hud).textContent = text;
     els.hud.classList.add('show');
@@ -660,28 +732,27 @@
   }
 
   function setSize(v) {
-    v = Math.round(clamp(v, 30, 100));
+    v = Math.round(clamp(v, 30, st.maxSize));
     if (v !== s.size) {
       s.size = v;
+      stopDrift();
       fit();
       syncOutputs();
-      for (const input of $$('[data-s="size"]')) input.value = v;
     }
-    hud('size', (v - 30) / 0.7, `Size ${v}%`);
+    hud('size', ((v - 30) / (st.maxSize - 30)) * 100, `Size ${v}%`);
   }
 
   function schedulePixelShift() {
     clearInterval(st.shiftTimer);
-    const reset = () => { root.style.setProperty('--sx', '0px'); root.style.setProperty('--sy', '0px'); };
-    if (!s.pixelShift) return reset();
+    if (!s.pixelShift) { st.shift = { x: 0, y: 0 }; applyPosition(); return; }
     const move = () => {
+      if (pointer || pinch) return; // not while the user is moving it
       const m = Math.min(window.innerWidth, window.innerHeight) * 0.014;
-      const r = els.stage.getBoundingClientRect();
-      const freeX = Math.max(0, (els.app.clientWidth - r.width) / 2);
-      const freeY = Math.max(0, (els.app.clientHeight - r.height) / 2);
-      const mx = Math.min(m, freeX), my = Math.min(m, freeY);
-      root.style.setProperty('--sx', `${((Math.random() * 2 - 1) * mx).toFixed(1)}px`);
-      root.style.setProperty('--sy', `${((Math.random() * 2 - 1) * my).toFixed(1)}px`);
+      st.shift = { x: (Math.random() * 2 - 1) * m, y: (Math.random() * 2 - 1) * m };
+      document.body.classList.add('drifting'); // slow 4 s glide, only for this drift
+      clearTimeout(st.driftTimer);
+      st.driftTimer = setTimeout(() => document.body.classList.remove('drifting'), 4200);
+      applyPosition();
     };
     st.shiftTimer = setInterval(move, 60_000);
   }
@@ -907,6 +978,8 @@
   }
 
   const OUTPUT_FORMAT = {
+    posX: v => posText(v, 'Left', 'Right'),
+    posY: v => posText(v, 'Up', 'Down'),
     weight: v => { const f = currentFont(); return f.min === f.max ? `${f.min} (only weight)` : String(clamp(v, f.min, f.max)); },
     tracking: v => `${(v / 100).toFixed(2)} em`,
     glow: v => `${v}%`,
@@ -1012,6 +1085,7 @@
     }
     if (key === 'keepAwake') { v ? wake.enable() : wake.disable(); return; }
     if (key === 'pixelShift') { schedulePixelShift(); return; }
+    if (key === 'posX' || key === 'posY') { stopDrift(); applyPosition(); return; }
     if (STYLE_KEYS.has(key)) {
       applyStyles();
       for (const b of $$('.theme')) {
@@ -1046,6 +1120,14 @@
         case 'fullscreen': toggleFullscreen(); break;
         case 'settings': panelOpen() ? closePanel() : openPanel(); break;
         case 'close-panel': closePanel(); break;
+        case 'center-pos':
+          s.posX = 0;
+          s.posY = 0;
+          save();
+          stopDrift();
+          applyPosition();
+          syncOutputs();
+          break;
         case 'add-zone': {
           const v = $('#zoneAdd').value;
           if (!v) { toast('Choose a city first.'); break; }
@@ -1120,13 +1202,14 @@
     if (touches.size === 2 && !panelOpen()) {
       pointer = null; // a second finger turns the gesture into a pinch
       lastTap = 0;
-      pinch = { dist: touchDistance(), size: s.size };
+      pinch = { dist: touchDistance(), size: Math.min(s.size, st.maxSize) };
+      stopDrift();
       return;
     }
     if (!e.isPrimary) return;
     if (s.keepAwake && !wake.active()) wake.enable();
     if (panelOpen()) { closePanel(); pointer = null; return; }
-    pointer = { y: e.clientY, start: activeBrightness(), moved: false };
+    pointer = { x: e.clientX, y: e.clientY, start: activeBrightness(), startX: s.posX, mode: null, moved: false };
   }
 
   function onPointerMove(e) {
@@ -1137,14 +1220,19 @@
     }
     if (e.pointerType === 'mouse' && !pointer) { showChrome(); return; }
     if (!pointer) return;
-    const dy = e.clientY - pointer.y;
-    if (!pointer.moved && Math.abs(dy) > 14) pointer.moved = true;
-    if (pointer.moved) setBrightness(pointer.start - (dy / window.innerHeight) * 160);
+    const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y;
+    if (!pointer.mode && Math.hypot(dx, dy) > 14) {
+      pointer.mode = Math.abs(dx) > Math.abs(dy) ? 'move' : 'light';
+      pointer.moved = true;
+    }
+    if (pointer.mode === 'light') setBrightness(pointer.start - (dy / window.innerHeight) * 160);
+    else if (pointer.mode === 'move') setPos('x', pointer.startX + (dx / els.app.clientWidth) * 100);
   }
 
   function endTouch(e) {
     touches.delete(e.pointerId);
     if (pinch && touches.size < 2) { pinch = null; pointer = null; save(); return true; }
+    if (pinch) return true; // one finger lifted but two or more still down
     return false;
   }
 
@@ -1174,8 +1262,11 @@
       case 'f': case 'F': toggleFullscreen(); break;
       case 's': case 'S': case ',': panelOpen() ? closePanel() : openPanel(); break;
       case 'Escape': if (panelOpen()) closePanel(); break;
-      case 'ArrowUp': e.preventDefault(); setBrightness(activeBrightness() + 5); save(); break;
-      case 'ArrowDown': e.preventDefault(); setBrightness(activeBrightness() - 5); save(); break;
+      case 'ArrowUp': e.preventDefault(); e.shiftKey ? setPos('y', s.posY - 2) : setBrightness(activeBrightness() + 5); save(); break;
+      case 'ArrowDown': e.preventDefault(); e.shiftKey ? setPos('y', s.posY + 2) : setBrightness(activeBrightness() - 5); save(); break;
+      case 'ArrowLeft': e.preventDefault(); setPos('x', s.posX - 2); save(); break;
+      case 'ArrowRight': e.preventDefault(); setPos('x', s.posX + 2); save(); break;
+      case 'c': case 'C': s.posX = 0; s.posY = 0; save(); stopDrift(); applyPosition(); syncOutputs(); break;
       case '+': case '=': setSize(s.size + 4); save(); break;
       case '-': case '_': setSize(s.size - 4); save(); break;
       case 't': case 'T': {
